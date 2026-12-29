@@ -6901,7 +6901,7 @@ function build.lists()
 	})
 
 
-	--[[ Reloads through the loader, as the Settings > General buttons do, so the key gate runs again. A
+	--[[ Reloads through the loader, as the Settings > General buttons do, so the loader runs again. A
 	developer build runs pistonware/loaderdev.lua from disk and is never fetched from GitHub.
 	Returns false after a notification when the loader does not download. ]]
 	local function reinjectThroughLoader()
@@ -7939,7 +7939,7 @@ function build.lists()
 	})
 
 	--[[ Deletes the current profile's file and its old-format files (store.dropOld) with saving switched
-	off, after a confirmation, and reloads through the loader, which re-runs the key gate. A developer
+	off, after a confirmation, and reloads through the loader. A developer
 	build runs loaderdev.lua from disk and is never fetched from GitHub. The Profiles page's button and
 	Settings > General's both call it. ]]
 	function profilescategory.resetCurrent()
@@ -8999,7 +8999,7 @@ function build.settings()
 		about = 'Removes Pistonware from the current game'
 	})
 
-	--[[ Reloads through the loader, which re-runs the key gate. A developer build runs loaderdev.lua
+	--[[ Reloads through the loader. A developer build runs loaderdev.lua
 	from disk. ]]
 	general:button('Reinject', {
 		clicked = function()
@@ -9535,32 +9535,9 @@ function build.keyFooter()
 		discord.TextColor3 = GREY
 	end)
 
-	local function unit(n, word)
-		return n..' '..word..(n == 1 and '' or 's')
-	end
 	local function state()
-		local expire = tonumber(shared.PistonwareKeyExpire)
-		if not expire and shared.PistonwareDeveloper then
-			expire = -1
-		end
 		local thanks = 'Thank you for choosing Pistonware.'
-		if not expire then
-			return nil, nil, '>', thanks, '', thanks
-		end
-		if expire < 0 then
-			return 'LIFETIME', nil, '>', thanks, '', 'Lifetime key'
-		end
-		local left = math.max(expire - os.time(), 0)
-		if left == 0 then
-			return 'EXPIRED', '#E15046', '<', thanks..' Your key has expired.', '', 'Your key has expired.'
-		end
-		local days, hours, minutes = left // 86400, left % 86400 // 3600, left % 3600 // 60
-		local parts = {}
-		if days > 0 then table.insert(parts, unit(days, 'day')) end
-		if hours > 0 then table.insert(parts, unit(hours, 'hour')) end
-		if days == 0 and (minutes > 0 or hours == 0) then table.insert(parts, unit(math.max(minutes, 1), 'minute')) end
-		local value = table.concat(parts, ', ')
-		return 'KEY', nil, '>', thanks..' Remaining Key Duration: ', value, value..' left'
+		return nil, nil, '>', thanks, '', thanks
 	end
 
 	local drawn = {}

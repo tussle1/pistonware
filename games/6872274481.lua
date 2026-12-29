@@ -12,11 +12,6 @@ local function bufferCall(method, event, message, details)
 	end
 end
 
-if not shared.PistonwareAuthenticated then
-	bufferCall('warn', 'bedwars.unauthenticated', 'not authenticated -- run the pistonware loader and enter your key')
-	return
-end
-
 -- Solara and Xeno support. Approach credit: stxvv (gitlab.com/stxvv/bedwarsdeps).
 -- Written for pistonware from BedWars' own modules; no code from that project is included.
 local exec = shared.PistonwareExec
@@ -27477,8 +27472,7 @@ shared.bedwars = {
 it sits at the REPO ROOT there (gitlab.com/pistonware/pistonware/bedwars.lua). It is never
 written to disk and, outside developer mode, never read from disk: it gets neither the caching
 nor the commit tracking that every other file in the project has, so every load runs the
-current one. The payload checks the global script_key itself when it runs; the loader's key
-gate is what sets it, and nothing here can stand in for it. ]]
+current one. ]]
 
 --[[ Compiles a payload source under the name it runs as; a source that does not compile is
 reported as bedwars.compile with its size, and the caller gets nil and the error. ]]
@@ -27493,8 +27487,6 @@ end
 
 local function bootFailure(stage, err)
     local message = tostring(err or 'unknown BedWars boot failure')
-    message = message:gsub('([Ss]cript[_%s]*[Kk]ey%s*[:=]%s*)[^%s,;]+', '%1<redacted>')
-    message = message:gsub('([?&][Kk]ey=)[^&%s]+', '%1<redacted>')
     if #message > 900 then message = message:sub(1, 897)..'...' end
     return {
         PistonwareBootFailure = true,
@@ -27568,30 +27560,6 @@ local function downloadBedwars()
     return nil, lastFailure or bootFailure('bedwars.download', 'the protected payload could not be downloaded')
 end
 
---[[ The key check blanks the global script_key as soon as it has authenticated, so another
-script running later in the same session cannot read it back out. That makes the key single-use
-per session, and ANY second load of the payload (the GUI's Reinject button, a re-run of this
-file, a manual execute after injecting) lands on 'No key found', which does not merely fail:
-the key check puts up a modal Auth Error with a Leave button and never returns. Everything downstream of the call below is then stranded -- including main.lua's
-finishLoading(), which is what applies your saved profile, so the symptom is a GUI that loads
-with Profile 'default' and an empty Profiles list rather than an obvious error.
-
-shared.PistonwareKey is the loader's own copy of the validated key and is never blanked, so
-re-publishing from it immediately before each load makes the key effectively reusable.
-Written to every table the payload might read it from, not just one. Executors do not agree
-on what a loadstring'd chunk's environment is: on most, a bare global assignment lands in
-getgenv(), but several mobile executors sandbox chunks so that the two are different tables,
-and _G is different again. Whichever one the payload looks at has to have the key in it, and
-writing all three costs nothing. Returns false when there is no key to publish. ]]
-local function republishKey()
-    local key = shared.PistonwareKey
-    if type(key) ~= 'string' or key == '' then return false end
-    script_key = key
-    pcall(function() getgenv().script_key = key end)
-    pcall(function() _G.script_key = key end)
-    return true
-end
-
 --[[ A payload that the loader started early waits for shared.bedwars, or soon will: from here it goes on in
 its own thread, and main.lua waits for its signal. One that shows no sign of life within 90 s (it
 reports in, or its modules turn up), or that failed before it could, is loaded below as if there had
@@ -27635,19 +27603,6 @@ if not bedwarsFn then
 	bufferCall('error', failure.stage, failure.error)
     pcall(function()
         slinky:notify('Pistonware', 'Combat modules could not be loaded (bedwars.compile). Rejoin the game to retry.', 30, 'alert')
-    end)
-    return failure
-end
-
-        --[[ Refuse to run the payload with no key rather than let it discover that itself: a
-        failed key check is not a soft error, it puts up a modal and KICKS the player
-        out of the game. Saying so here costs them their combat modules for the round instead
-        of their session, and names the actual problem. ]]
-if not republishKey() then
-    local failure = bootFailure('bedwars.key', 'no validated key was available for the BedWars payload')
-	bufferCall('error', failure.stage, failure.error)
-    pcall(function()
-        slinky:notify('Pistonware', 'Your key was not available when combat modules tried to load. Re-run the pistonware loader to fix this.', 30, 'alert')
     end)
     return failure
 end

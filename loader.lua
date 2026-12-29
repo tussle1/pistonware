@@ -2,7 +2,7 @@ local PUBLIC_BUILD = true
 
 --[[ Builds the error buffer: a ring of the last 512 log entries, published as
 getgenv().pistonware.buffer and dumped to pistonware/errors/<time>-<session>.txt when an error is
-recorded. Every text goes through safeText, which redacts script keys. It prints to the console only
+recorded. Every text goes through safeText. It prints to the console only
 in developer mode.
 
 Automatic dumps are spaced at least autoDumpInterval (5 s) apart, because each one rewrites the
@@ -41,8 +41,6 @@ local function installPistonwareBuffer(developerMode)
 	local function safeText(value, limit)
 		local text = tostring(value or '')
 		text = text:gsub('[\r\n]+', ' ')
-		text = text:gsub('([Ss]cript[_%s]*[Kk]ey%s*[:=]%s*)[^%s,;]+', '%1<redacted>')
-		text = text:gsub('([?&][Kk]ey=)[^&%s]+', '%1<redacted>')
 		limit = limit or 1200
 		if #text > limit then text = text:sub(1, limit - 3)..'...' end
 		return text
@@ -297,8 +295,6 @@ local release = {
 local function safeText(value, limit)
 	local text = tostring(value or '')
 	text = text:gsub('[\r\n]+', ' ')
-	text = text:gsub('([Ss]cript[_%s]*[Kk]ey%s*[:=]%s*)[^%s,;]+', '%1<redacted>')
-	text = text:gsub('([?&][Kk]ey=)[^&%s]+', '%1<redacted>')
 	limit = limit or 900
 	if #text > limit then
 		text = text:sub(1, limit - 3)..'...'
@@ -428,8 +424,8 @@ lockout would ever appear.
 
 This switch grants nothing else. The lockout still nils the flag, and isDeveloper is still
 computed after it, so developer mode itself stays shut in a public build -- this decides
-visibility of the loader's own log lines and nothing more. The lines are safe to show (safeText
-redacts anything key-shaped), they are just noise: a wall of INFO during a boot that went fine
+visibility of the loader's own log lines and nothing more. The lines are safe to show, but they are
+just noise: a wall of INFO during a boot that went fine
 reads to an end user like something is broken. ]]
 local logToConsole = shared.PistonwareDeveloper and true or false
 
@@ -631,7 +627,7 @@ end
 local isDeveloper = (not PUBLIC_BUILD) and shared.PistonwareDeveloper and true or false
 
 --[[ Developer-only boot timing. The console shows ONE line -- 'Injecting into ROBLOX...' -- from
-the moment the key validates until main.lua starts, and the status chip reads INJECTING right
+the start of injection until main.lua starts, and the status chip reads INJECTING right
 through main.lua on top of that. So every wait in between (Roblox loading, the GitHub tree,
 the GUI build, the payload) looks identical from outside: 'stuck on injecting'. These marks
 put a number on each one instead, in the executor output, for the build that is allowed to
@@ -646,16 +642,7 @@ local function phase(name)
 	flushLogs()
 end
 
---[[ A boot parked on the key prompt is the one exception to the duplicate guard. That prompt
-has no timeout on purpose -- the user is off finishing ad checkpoints -- so the flag below can
-legitimately stand for minutes, and every manual re-execution in that window was swallowed here
-with no window and no output. From outside that is indistinguishable from the loader refusing
-to open, which is the worst possible thing to happen to someone whose key just lapsed.
-
-A second run is allowed to take that one over instead: createConsole tears the old window down,
-the old AskKey sees `closed` and returns nil, and the boot behind it unwinds without touching
-the new one's flags (releaseBoot only clears what it still owns). ]]
-if shared.PistonwareLoaderBoot and not shared.PistonwareKeyPrompt and os.clock() - shared.PistonwareLoaderBoot < 180 then
+if shared.PistonwareLoaderBoot and os.clock() - shared.PistonwareLoaderBoot < 180 then
 	logger:warn('loader.duplicate', 'loader is already running; ignoring duplicate execution')
 	return
 end
@@ -679,17 +666,7 @@ end
 
 local setclipboard = setclipboard or toclipboard or (Clipboard and Clipboard.set)
 
--- The bedwarslua script's id in the Pistonware project (not the project id: check_key wants a script).
-local SCRIPT_ID   = 'bcf715c699489c7457e00e5323c2399b'
---[[ The ad links a key can come from, one per provider. Both end at LuaArmor either way -- it
-is what issues the key; the provider only decides whose checkpoints you sit through getting
-there -- so adding another is a URL here and an entry in the links list at the gate, nothing
-else. ]]
-local LOOTLABS_URL = 'https://ads.luarmor.net/get_key?for=Pistonware_LootLabs-xnpnovpEljPO'
-local WORKINK_URL = 'https://ads.luarmor.net/get_key?for=Pistonware_Workink-cjPVCqOPPBCJ'
-local KEY_FILE    = 'pistonwarekey.json'
 local RELEASE_FILE = 'pistonware_release.json'
-local HELP_URL    = 'https://discord.gg/pistonware'
 --[[ ======================================================================== ]]
 
 local function sourceRef(ref)
@@ -777,108 +754,6 @@ if not isDeveloper then
 	end
 	shared.PistonwareDevProtectedHttpGet = function(url, nocache)
 		return httpGet(rewriteProjectUrl(url), nocache)
-	end
-end
-
-local strings = {
-	enter_key       = 'Enter your key below to continue.',
-	saved_expired   = 'Your key expired - renew it with Get Key, then paste it below. It is still saved.',
-	saved_hwid      = 'Your key is linked to another device - reset your HWID, then submit it below. The key itself is still good and is still saved.',
-	saved_incorrect = 'Saved key no longer exists - get a new one.',
-	saved_banned    = 'Saved key is blacklisted.',
-	placeholder     = 'Paste your key here',
-	work_ink        = 'Work.ink (Recommended)',
-	loot_labs       = 'LootLabs',
-	paste           = 'Paste',
-	submit          = 'Submit',
-	footer          = 'No key? Pick a link -> finish the checkpoints -> paste the key above.',
-	empty_key       = 'Enter your key first.',
-	bad_format      = "That doesn't look like a valid key.",
-	checking        = 'Checking key...',
-	valid_loading   = 'Key valid%s - loading...',
-	hwid_locked     = 'That key is linked to another device - reset your HWID via the bot, then submit it again.',
-	expired         = 'That key has expired - renew it, then submit it again.',
-	time_left       = '%s left',
-	lifetime        = 'lifetime',
-	license_expires = 'Your license expires in %s',
-	license_lifetime = 'Your license never expires',
-	banned          = 'Key is blacklisted.',
-	incorrect       = 'Key is incorrect or has been deleted.',
-	invalid_format  = 'Invalid key format.',
-	check_failed    = 'Check failed: %s (%s)',
-	link_copied     = '%s link copied! Finish the checkpoints, then paste your key here.',
-	link_missing    = '%s is not set up yet - use LootLabs for now.',
-	tip_work_ink    = 'Copies the Work.ink link. Open it in a browser to earn a key.',
-	tip_loot_labs   = 'Copies the LootLabs link. Open it in a browser to earn a key.',
-	tip_paste       = 'Puts whatever is on your clipboard into the box.',
-	tip_submit      = 'Checks the key in the box and starts loading.',
-	tip_help        = 'Copies the Discord invite in case you get stuck.',
-	pasted          = 'Pasted from clipboard.',
-	clipboard_empty = 'Clipboard is empty.',
-	need_help       = 'Need Help?',
-	help_copied     = 'Help link copied to your clipboard!',
-	copy_failed     = 'Failed to copy script.',
-	no_library      = "Can't reach LuaArmor (%s). Press Submit to try again.",
-	check_error     = 'Key check failed: %s',
-	cancelled       = 'Key entry cancelled.',
-	headless        = 'No valid key saved - run the loader manually to enter one.'
-}
-
-local function t(key, ...)
-	local s = strings[key] or key
-	if select('#', ...) > 0 then
-		return string.format(s, ...)
-	end
-	return s
-end
-
---[[ Coarse on purpose: '3 days' is what someone needs to know, and '3 days 4 hours 12 minutes'
-is noise in a one-line status. Rounds down, so it never promises time that is not there. ]]
-local function formatDuration(seconds)
-	if seconds <= 0 then return nil end
-	local days = math.floor(seconds / 86400)
-	if days >= 1 then return days..(days == 1 and ' day' or ' days') end
-	local hours = math.floor(seconds / 3600)
-	if hours >= 1 then return hours..(hours == 1 and ' hour' or ' hours') end
-	local minutes = math.max(1, math.floor(seconds / 60))
-	return minutes..(minutes == 1 and ' minute' or ' minutes')
-end
-
---[[ The parenthesised detail after 'Key valid', built from the fields LuaArmor only returns on
-KEY_VALID: the seller note, and auth_expire (a unix timestamp, with -1 or 0 meaning a
-lifetime key). Showing what is left matters because the complaint this addresses is people
-believing a key had died when it had days on it -- if the remaining time is on screen every
-run, that confusion has nowhere to start. ]]
-local function keyDetail(status)
-	local data = type(status) == 'table' and type(status.data) == 'table' and status.data or nil
-	if not data then return '' end
-
-	local parts = {}
-	if data.note ~= nil and tostring(data.note) ~= '' then
-		table.insert(parts, tostring(data.note))
-	end
-
-	local expire = tonumber(data.auth_expire)
-	if expire == -1 or expire == 0 then
-		table.insert(parts, t('lifetime'))
-	elseif expire then
-		local left = formatDuration(expire - os.time())
-		if left then table.insert(parts, t('time_left', left)) end
-	end
-
-	if #parts == 0 then return '' end
-	return ' ('..table.concat(parts, ', ')..')'
-end
-
---[[ Hands the GUI the key's expiry so its footer can count it down: -1 for a lifetime key,
-otherwise the unix time it runs out. Left unset when LuaArmor did not say. ]]
-local function rememberExpiry(status)
-	local data = type(status) == 'table' and type(status.data) == 'table' and status.data or nil
-	local expire = data and tonumber(data.auth_expire)
-	if expire == -1 or expire == 0 then
-		shared.PistonwareKeyExpire = -1
-	elseif expire then
-		shared.PistonwareKeyExpire = expire
 	end
 end
 
@@ -1839,15 +1714,8 @@ local statusY = asciiTop + #pistonFace * asciiLineHeight + 16
 local lineY = statusY + 32
 local answersY = lineY + 30
 local baseWindowHeight = answersY + 34 + 30 + 22 + 16
---[[ How long the key has left, under the status once it is known (SetLicense), as Slinky's loader has
-it. The row only takes room while it shows: the line and the answers under it move down by it and
-the window grows to match. Kept open for the whole boot, it left a blank row over the line through
-the key check and the loading, and the window a row taller than it needed. ]]
-local licenseY = statusY + 32
-local licenseRow = 28
-
 --[[ The console's colours. Accent is the orange of the >_ icon, the status word, a hovered answer
-and the focused key box, and AccentHex is the same colour for rich text. Both become the menu's GUI
+and the focused answer box, and AccentHex is the same colour for rich text. Both become the menu's GUI
 Theme colour when settings.json holds one (savedGuiColor). ]]
 local palette = {
 	Window = Color3.fromRGB(10, 10, 10),
@@ -1958,26 +1826,12 @@ reinject must never cost them those; only an explicit reinstall (reinstall.lua) 
 existing install. delfolder already recurses on the executors that have it; the manual walk
 is for the ones that only ship delfile. ]]
 --[[ Frees the session-wide flags this boot is holding, so the next manual run is not turned
-away by the duplicate guard.
-
-Ownership-checked, because a boot sitting on the key prompt can be taken over by a later
-execution (see the guard above). The loser unwinds through here moments after the winner has
-stamped its own boot, and clearing the winner's flags would leave the new run looking like a
-reload -- headless, with no way to ask for a key. Exactly the state this whole path exists to
-get people out of.
+away by the duplicate guard. Ownership-checked so a takeover cannot clear the winner's flags.
 
 shared.slinkyreload goes with them. It is normally consumed at the very bottom of this file,
 AFTER main.lua has had its look at it, but a boot that ends early never gets there and the flag
 was left standing for the rest of the session. Everything from then on read as a reload: the
-console went headless, and a headless console cannot ask for a key. That is what made a lapsed
-key unrecoverable in-game -- Reinject failed at the gate telling you to run the loader manually,
-and running it manually hit this same stale flag and said it again.
-
-This is the WHOLE of what a failed key gate does. It never calls deleteInstall: the folder holds
-the profiles the user built themselves, and wiping those because LuaArmor answered 'expired'
-would charge them everything they configured for something a renewed key fixes in ten seconds.
-The key outlives the install anyway -- pistonwarekey.json sits outside the folder for exactly
-that reason -- so the deletion would be pure loss. ]]
+console went headless. ]]
 local function releaseBoot()
 	local start = shared.PistonwarePayload
 	if type(start) == 'table' and start.boot == bootStamp then
@@ -1985,7 +1839,6 @@ local function releaseBoot()
 	end
 	if shared.PistonwareLoaderBoot ~= bootStamp then return end
 	shared.PistonwareLoaderBoot = nil
-	shared.PistonwareKeyPrompt = nil
 	shared.slinkyreload = nil
 end
 
@@ -2123,7 +1976,6 @@ local function createConsole()
 	equivalent) and maximise fills the viewport, both toggling back on a second click. ]]
 	local minimized, maximized = false, false
 	local restorePosition = window.Position
-	-- WindowHeight, plus the license row while it shows (SetLicense).
 	local windowHeight = baseWindowHeight
 
 	--[[ Sizes and places the loader window for its maximised, minimised or normal state. Sizes are
@@ -2392,17 +2244,6 @@ local function createConsole()
 	status.Font = Enum.Font.Code
 	status.Parent = window
 
-	local license = Instance.new('TextLabel')
-	license.BackgroundTransparency = 1
-	license.Position = UDim2.fromOffset(contentPadding, licenseY)
-	license.Size = UDim2.new(1, -contentPadding * 2, 0, 24)
-	license.Text = ''
-	license.TextColor3 = Color3.fromRGB(158, 158, 158)
-	license.TextSize = 17
-	license.TextXAlignment = Enum.TextXAlignment.Left
-	license.Font = Enum.Font.Code
-	license.Parent = window
-
 	local line = Instance.new('TextLabel')
 	line.BackgroundTransparency = 1
 	line.Position = UDim2.fromOffset(contentPadding, lineY)
@@ -2526,7 +2367,7 @@ local function createConsole()
 		end
 	end)
 
-	--[[ Builds one flat terminal button for the answer row of Ask() and the key entry row of AskKey().
+	--[[ Builds one flat terminal button for the answer row of Ask().
 	Callers add their own MouseEnter and MouseLeave handlers on top of the accent hover here; Roblox
 	runs every connection. Modal frees the touch cursor, so the button can be tapped on phones. ]]
 	local function answerButton(text, width, order)
@@ -2560,7 +2401,7 @@ local function createConsole()
 		return button
 	end
 
-	--[[ The controls that Ask() and AskKey() put on the answer row are cleared between prompts. The tooltip
+	--[[ The controls that Ask() puts on the answer row are cleared between prompts. The tooltip
 	label shares the frame and has to survive, hence the class test rather than a blanket
 	ClearAllChildren. ]]
 	local function clearAnswers()
@@ -2573,9 +2414,7 @@ local function createConsole()
 
 	console = {}
 
-	--[[ `chevron` is the glyph in front of the status word. It points forward ('>') for every
-	step of the boot itself, and backward ('<') for the key gate, which is the one phase that
-	is holding the boot up rather than advancing it. Escaped, since the label is RichText. ]]
+	--[[ `chevron` is the glyph in front of the status word. It is escaped, since the label is RichText. ]]
 	function console:SetStatus(text, color, chevron)
 		status.Text = '<font color="#9E9E9E">'..(chevron == '<' and '&lt;' or '&gt;')..'</font> <font color="'..(color or palette.AccentHex)..'">'..text..'</font>'
 	end
@@ -2583,19 +2422,6 @@ local function createConsole()
 	function console:SetLine(text, color)
 		line.Text = text
 		line.TextColor3 = color or palette.Line
-	end
-
-	--[[ Shows the licence line. The window grows by licenseRow only while the line has text, and the
-	output line and answer row move down with it. ]]
-	function console:SetLicense(text)
-		license.Text = text or ''
-		local shift = license.Text ~= '' and licenseRow or 0
-		if baseWindowHeight + shift ~= windowHeight then
-			windowHeight = baseWindowHeight + shift
-			line.Position = UDim2.fromOffset(contentPadding, lineY + shift)
-			answers.Position = UDim2.fromOffset(contentPadding, answersY + shift)
-			applyScale()
-		end
 	end
 
 	--[[ alpha is how far through the boot we are; the face is drawn to match, one row at a time.
@@ -2675,138 +2501,6 @@ local function createConsole()
 		return choice
 	end
 
-	--[[ Draws the key entry into the console's own question row, under the '< KEY SYSTEM' status, so the
-	gate reads as one more terminal prompt rather than a modal. Every handler gets say(message,
-	kind) and does its own reporting, which keeps all knowledge of the key service out of the
-	console. onSubmit returns whether the key was accepted; anything false leaves the prompt up.
-	Returns the accepted key, or nil when the window was closed.
-
-	No timeout, unlike Ask(): every boot question has a fallback answer and a missing key does not,
-	and the user may be away in a browser finishing checkpoints. busy stops a second check while one
-	is in flight, since check_key is a network round trip. Hover help goes on the footer, not
-	Ask()'s inline tooltip, which shares the row's list layout and would push the row past the
-	window edge; the footer is restored on the way out. One button per entry of opts.links, in its
-	order; the row's widths fit 948px usable, 945px with every button showing. The paste button
-	exists only when opts.onPaste is given, that is when the executor can read the clipboard. ]]
-	function console:AskKey(opts)
-		if closed then return nil end
-		clearAnswers()
-		tooltip.Visible = false
-
-		local function say(message, kind)
-			self:SetLine(message or '', kind == 'err' and palette.Error or (kind == 'ok' and palette.Ok or palette.Line))
-		end
-		say(opts.message, opts.messageKind)
-
-		local previousFooter = footer.Text
-		if opts.footer then
-			footer.Text = opts.footer
-		end
-
-		local box = Instance.new('TextBox')
-		box.LayoutOrder = 1
-		box.Size = UDim2.fromOffset(260, 34)
-		box.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
-		box.BorderSizePixel = 0
-		box.ClearTextOnFocus = false
-		box.Text = ''
-		box.PlaceholderText = opts.placeholder or ''
-		box.PlaceholderColor3 = palette.Footer
-		box.TextColor3 = palette.Line
-		box.TextSize = 16
-		box.TextXAlignment = Enum.TextXAlignment.Left
-		box.Font = Enum.Font.Code
-		box.Parent = answers
-		local boxCorner = Instance.new('UICorner')
-		boxCorner.CornerRadius = UDim.new(0, 4)
-		boxCorner.Parent = box
-		local boxStroke = Instance.new('UIStroke')
-		boxStroke.Color = palette.ButtonBorder
-		boxStroke.Thickness = 1
-		boxStroke.Parent = box
-		local boxPadding = Instance.new('UIPadding')
-		boxPadding.PaddingLeft = UDim.new(0, 10)
-		boxPadding.PaddingRight = UDim.new(0, 10)
-		boxPadding.Parent = box
-		box.Focused:Connect(function()
-			boxStroke.Color = palette.Accent
-		end)
-		box.FocusLost:Connect(function()
-			boxStroke.Color = palette.ButtonBorder
-		end)
-
-		local accepted
-		local busy = false
-		local function submit()
-			if busy or closed or accepted then return end
-			busy = true
-			local key = trim(box.Text)
-			if opts.onSubmit(key, say) then
-				accepted = key
-			end
-			busy = false
-		end
-
-		local function hint(button, text)
-			if not text then return end
-			button.MouseEnter:Connect(function()
-				footer.Text = text
-			end)
-			button.MouseLeave:Connect(function()
-				footer.Text = opts.footer or previousFooter
-			end)
-		end
-
-		local order = 1
-		for _, link in opts.links or {} do
-			order += 1
-			local button = answerButton(link.text, link.width or 105, order)
-			hint(button, link.tooltip)
-			button.MouseButton1Click:Connect(function()
-				link.onClick(say)
-			end)
-		end
-
-		if opts.onPaste then
-			order += 1
-			local paste = answerButton(opts.pasteText, 95, order)
-			hint(paste, opts.pasteTip)
-			paste.MouseButton1Click:Connect(function()
-				local text = opts.onPaste(say)
-				if text then
-					box.Text = text
-				end
-			end)
-		end
-
-		order += 1
-		local submitButton = answerButton(opts.submitText, 115, order)
-		hint(submitButton, opts.submitTip)
-		submitButton.MouseButton1Click:Connect(submit)
-
-		order += 1
-		local help = answerButton(opts.helpText, 110, order)
-		hint(help, opts.helpTip)
-		help.MouseButton1Click:Connect(function()
-			opts.onHelp(say)
-		end)
-
-		box.FocusLost:Connect(function(enterPressed)
-			if enterPressed then
-				submit()
-			end
-		end)
-
-		answers.Visible = true
-		repeat task.wait() until accepted or closed
-
-		answers.Visible = false
-		clearAnswers()
-		footer.Text = previousFooter
-		self:SetLine('')
-		return accepted
-	end
-
 	--[[ Waits up to 2 s for the remaining rows of the face, then shows DONE and counts the window out
 	before destroying it. finished is raised before anything yields, so closing the window from then
 	on is a dismissal (see cancel). ]]
@@ -2879,13 +2573,11 @@ end
 --[[ The console's surface with nothing drawn, for reloads (the queued teleport script, the GUI's
 reinject buttons), which run the same boot with no window over the game. Fail still sends a Roblox
 notification, since a failed reload has usually torn the old GUI down already. Ask answers its
-fallback at once. AskKey answers nil: nobody is there to type a key, and the caller turns that into
-a clean failure instead of hanging on an invisible prompt. ]]
+fallback at once. ]]
 local function createHeadlessConsole()
 	local console = {}
 	function console:SetStatus() end
 	function console:SetLine() end
-	function console:SetLicense() end
 	function console:SetProgress() end
 	function console:Finish() end
 	function console:Fail(err)
@@ -2904,9 +2596,6 @@ local function createHeadlessConsole()
 	function console:IsAborted() return false end
 	function console:Ask(question, buttons, timeoutSeconds, fallback)
 		return fallback
-	end
-	function console:AskKey()
-		return nil
 	end
 	return console
 end
@@ -2930,351 +2619,18 @@ else
 end
 logger:bindConsole(console)
 logger:info('console.ready', isReload and 'headless console ready' or 'console ready', {reload = isReload})
---[[ The key gate is the first thing that runs -- every run, reinjects included -- so the console
-opens directly onto it rather than flashing '> INJECTING' for a frame first. ]]
--- The version is looked up while the key is checked; resolveRelease picks the answer up afterwards.
 task.spawn(fetchBranchCommit)
-console:SetStatus('AUTHENTICATING', nil, '<')
-console:SetLine('Checking your key...')
-console:SetProgress(0.08)
+phase('inject')
+console:SetStatus('INJECTING')
+console:SetLine('Injecting into ROBLOX...')
+console:SetProgress(0.12)
 
---[[ The key gate. Nothing after it runs until a key validates: no folder is created, no file is
-downloaded, and main.lua, guilibrary.lua and the game files are never reached.
-
-shared.PistonwareAuthenticated is cleared first and set only by a key the key service accepts on
-this run, because shared lives for the whole executor session and a flag found there would skip the
-gate in one line. That costs one check_key per loader run, reinjects included. Candidates are tried
-in order until one validates: a script_key global set in front of the loadstring (read from the
-chunk's globals, getgenv() and _G, since executors disagree on where it lands), shared.PistonwareKey
-carried by a reinject, then pistonwarekey.json. A key that works is saved there; the file sits at
-the workspace root so a reinstall or a cancelled first install cannot cost it. Only the saved key is
-ever deleted, and only on KEY_INCORRECT or KEY_BANNED: KEY_HWID_LOCKED is a valid key waiting for an
-HWID reset, KEY_EXPIRED is renewed in place, and the error codes mean the service, the network or
-the executor failed, not the key.
-
-The key library is fetched with 3 tries; after a failed round a 5 s cooldown stops the candidate
-sweep from fetching it again for each key, while a person pressing Submit again gets a fresh
-attempt. A result marked library = true means nothing was checked and is never a rejection. The
-accepted key is written to script_key in the chunk's globals, getgenv() and _G, since later chunks
-read it and those tables differ on some executors; shared.PistonwareKey carries it across teleports.
-
-A rejected key stops this boot only: nothing already injected is torn down. When no key validates
-the prompt is always shown, even on a reload, since every route here is a deliberate action; a
-closed or headless console is rebuilt, up to 3 tries. shared.PistonwareKeyPrompt, stamped with this
-boot, lets a second execution past the duplicate-execution guard while the prompt is up. Closing the
-window during a check that then succeeds still stops the boot, but the key stays saved. In the
-public build the licence line then shows a lifetime key or the time left. ]]
-do
-	local httpService = cloneref(game:GetService('HttpService'))
-
-	local canPaste = (getclipboard ~= nil) or (syn ~= nil and syn.read_clipboard ~= nil)
-	local function clipboardGet()
-		local fn = getclipboard or (syn and syn.read_clipboard)
-		if not fn then return nil end
-		local ok, res = pcall(fn)
-		if ok and type(res) == 'string' then return res end
-		return nil
-	end
-	local function clipboardSet(text)
-		if not setclipboard then return false end
-		return (pcall(setclipboard, text))
-	end
-
-	local function copyLink(name, url, say)
-		if url == '' then
-			say(t('link_missing', name), 'err')
-			return
-		end
-		if clipboardSet(url) then
-			say(t('link_copied', name))
-		else
-			say(t('copy_failed'), 'err')
-		end
-	end
-
-	local hasFiles = (isfile and readfile and writefile) and true or false
-	local function readSavedKey()
-		if not hasFiles then return nil end
-		local ok, key = pcall(function()
-			if isfile(KEY_FILE) then
-				local decoded = httpService:JSONDecode(readfile(KEY_FILE))
-				if type(decoded) == 'table' then return decoded.key end
-			end
-			return nil
-		end)
-		return ok and key or nil
-	end
-	local function saveKey(key)
-		if not hasFiles then return end
-		pcall(function()
-			writefile(KEY_FILE, httpService:JSONEncode({key = key, saved = os.time()}))
-		end)
-	end
-	local function deleteSavedKey()
-		pcall(function()
-			if isfile(KEY_FILE) then
-				delfile(KEY_FILE)
-			end
-		end)
-	end
-
-	local function shortError(err, limit)
-		return safeText(err, limit or 160)
-	end
-
-	local function errorMessage(err)
-		return shortError(select(1, tostring(err or ''):gsub('^.-:%d+: ', '')), 90)
-	end
-
-	local api, apiCooldown, apiFailure, apiDetail
-	local function getApi()
-		if api then return api end
-		if apiCooldown and os.clock() < apiCooldown then return nil end
-
-		for attempt = 1, 3 do
-			local ok, body = askTwice(1.5, function()
-				return httpGet('https://sdkapi-public.luarmor.net/library.lua', true)
-			end)
-			if not ok then
-				apiFailure, apiDetail = 'network', shortError(body)
-			elseif type(body) ~= 'string' or body == '' then
-				apiFailure, apiDetail = 'no response', 'the request came back empty'
-			else
-				local chunk, compileError = loadstring(body, 'luarmor')
-				if not chunk then
-					apiFailure, apiDetail = 'blocked', shortError(compileError)
-				else
-					local ranOk, lib = pcall(chunk)
-					if not ranOk then
-						apiFailure, apiDetail = 'library error', shortError(lib)
-					elseif type(lib) ~= 'table' or type(lib.check_key) ~= 'function' then
-						apiFailure, apiDetail = 'bad library', 'the SDK loaded without a check_key'
-					else
-						lib.script_id = SCRIPT_ID
-						api = lib
-						apiFailure, apiDetail = nil, nil
-						return api
-					end
-				end
-			end
-			if attempt < 3 then task.wait(attempt) end
-		end
-
-		apiCooldown = os.clock() + 5
-		logger:warn('key.library', 'could not load the LuaArmor SDK', {reason = apiFailure, detail = apiDetail})
-		return nil
-	end
-	local function checkKey(key)
-		local lib = getApi()
-		if not lib then
-			return {code = 'UNKNOWN_ERROR', library = true, message = t('no_library', apiFailure or 'unknown')}
-		end
-		local ok, status = askTwice(3, function()
-			return lib.check_key(key)
-		end)
-		if ok and type(status) == 'table' and status.code then return status end
-		if not ok then logger:warn('key.check', 'check_key failed', {detail = shortError(status)}) end
-		return {code = 'UNKNOWN_ERROR', library = true, message = t('check_error', ok and 'no response' or errorMessage(status))}
-	end
-
-	local function authenticate(key)
-		script_key = key
-		pcall(function() getgenv().script_key = key end)
-		pcall(function() _G.script_key = key end)
-		shared.PistonwareKey = key
-		shared.PistonwareAuthenticated = true
-	end
-
-	shared.PistonwareAuthenticated = nil
-
-	do
-		local reason
-		local notice
-
-		local savedKey = readSavedKey()
-		if savedKey then
-			savedKey = trim(savedKey)
-			if savedKey == '' then savedKey = nil end
-		end
-
-		local candidates, seen = {}, {}
-		local function offer(value)
-			if type(value) ~= 'string' then return end
-			value = trim(value)
-			if value == '' or seen[value] then return end
-			seen[value] = true
-			table.insert(candidates, value)
-		end
-
-		for _, src in {
-			function() return script_key end,
-			function() return getgenv().script_key end,
-			function() return _G.script_key end
-		} do
-			local ok, value = pcall(src)
-			if ok then offer(value) end
-		end
-		offer(shared.PistonwareKey)
-		offer(savedKey)
-
-		for _, candidate in candidates do
-			local status = checkKey(candidate)
-			local code = status.code
-			local fromDisk = candidate == savedKey
-			if code == 'KEY_VALID' then
-				rememberExpiry(status)
-				authenticate(candidate)
-				if candidate ~= savedKey then saveKey(candidate) end
-				break
-			elseif code == 'KEY_EXPIRED' then
-				reason = fromDisk and t('saved_expired') or t('expired')
-			elseif code == 'KEY_HWID_LOCKED' then
-				reason = fromDisk and t('saved_hwid') or t('hwid_locked')
-			elseif code == 'KEY_INCORRECT' then
-				if fromDisk then deleteSavedKey() end
-				reason = fromDisk and t('saved_incorrect') or t('incorrect')
-			elseif code == 'KEY_BANNED' then
-				if fromDisk then deleteSavedKey() end
-				reason = fromDisk and t('saved_banned') or t('banned')
-			elseif status.library then
-				notice = status.message
-			end
-		end
-
-		if not shared.PistonwareAuthenticated then
-			local canPrompt = false
-			for attempt = 1, 3 do
-				if attempt == 1 and not isReload and not console:IsAborted() then
-					canPrompt = true
-					break
-				end
-				local built, upgraded = pcall(createConsole)
-				if built and upgraded then
-					console = upgraded
-					logger:bindConsole(console)
-					canPrompt = true
-					break
-				end
-				logger:warn('key.console', 'could not build the key prompt console', {attempt = attempt})
-				task.wait(0.5)
-			end
-
-			console:SetStatus('KEY SYSTEM', nil, '<')
-			console:SetProgress(0.1)
-
-			shared.PistonwareKeyPrompt = bootStamp
-			flushLogs()
-
-			local key = console:AskKey({
-				message = reason or notice or t('enter_key'),
-				messageKind = (reason or notice) and 'err' or nil,
-				placeholder = t('placeholder'),
-				footer = t('footer'),
-				pasteText = t('paste'),
-				pasteTip = t('tip_paste'),
-				submitText = t('submit'),
-				submitTip = t('tip_submit'),
-				helpText = t('need_help'),
-				helpTip = t('tip_help'),
-				links = {
-					{text = t('work_ink'), width = 200, tooltip = t('tip_work_ink'), onClick = function(say)
-						copyLink('Work.ink', WORKINK_URL, say)
-					end},
-					{text = t('loot_labs'), tooltip = t('tip_loot_labs'), onClick = function(say)
-						copyLink('LootLabs', LOOTLABS_URL, say)
-					end}
-				},
-				onPaste = canPaste and function(say)
-					local clip = clipboardGet()
-					if clip and trim(clip) ~= '' then
-						say(t('pasted'))
-						return trim(clip)
-					end
-					say(t('clipboard_empty'), 'err')
-					return nil
-				end or nil,
-				onHelp = function(say)
-					if clipboardSet(HELP_URL) then
-						say(t('help_copied'))
-					else
-						say(t('copy_failed'), 'err')
-					end
-				end,
-				onSubmit = function(key, say)
-					if key == '' then
-						say(t('empty_key'), 'err')
-						return false
-					end
-					if #key < 8 then
-						say(t('bad_format'), 'err')
-						return false
-					end
-					say(t('checking'))
-					local status = checkKey(key)
-					local code = status.code
-					if code == 'KEY_VALID' then
-						saveKey(key)
-						rememberExpiry(status)
-						say(t('valid_loading', keyDetail(status)), 'ok')
-						authenticate(key)
-						return true
-					elseif code == 'KEY_HWID_LOCKED' then
-						say(t('hwid_locked'), 'err')
-					elseif code == 'KEY_EXPIRED' then
-						say(t('expired'), 'err')
-					elseif code == 'KEY_BANNED' then
-						say(t('banned'), 'err')
-					elseif code == 'KEY_INCORRECT' then
-						say(t('incorrect'), 'err')
-					elseif code == 'KEY_INVALID' then
-						say(t('invalid_format'), 'err')
-					elseif status.library then
-						say(status.message, 'err')
-					else
-						say(t('check_failed', tostring(status.message), tostring(code)), 'err')
-					end
-					return false
-				end
-			})
-
-			if shared.PistonwareKeyPrompt == bootStamp then
-				shared.PistonwareKeyPrompt = nil
-			end
-
-			if not key or console:IsAborted() then
-				local message = (not canPrompt) and t('headless') or t('cancelled')
-				if not console:IsAborted() then
-					console:Fail(message)
-				end
-				logger:warn('loader.cancelled', message)
-				releaseBoot()
-				return
-			end
-		end
-	end
-
-	phase('key gate')
-	console:SetStatus('INJECTING')
-	if PUBLIC_BUILD then
-		local expire = tonumber(shared.PistonwareKeyExpire)
-		local left = expire and expire > 0 and formatDuration(expire - os.time()) or nil
-		if expire == -1 then
-			console:SetLicense(t('license_lifetime'))
-		elseif left then
-			console:SetLicense(t('license_expires', left))
-		end
-	end
-	console:SetLine('Injecting into ROBLOX...')
-	console:SetProgress(0.12)
-end
-
---[[ In a match the BedWars payload is asked for here, right after the key check. When the file at its
+--[[ In a match the BedWars payload is asked for here during the initial boot. When the file at its
 address says it can wait ('-- early' in its first lines), it also starts here, so it gets ready
 while ROBLOX is still loading the place, and then holds until the match file sets ready. main.lua and
 the match file take the start over from shared.PistonwarePayload; without the line, or when an early
 payload breaks before that, the match file loads it as before. It starts once the cached files are up to
-date (start.free): beside an update the two hold each other up, by minutes on a slow PC. The payload
-blanks script_key once it has read it, so the key is written there again right before. ]]
+date (start.free): beside an update the two hold each other up, by minutes on a slow PC. ]]
 shared.PistonwarePayload = nil
 if not isDeveloper and not shared.SlinkyIndependent
 	and (game.PlaceId == 6872274481 or game.PlaceId == 8444591321 or game.PlaceId == 8560631822) then
@@ -3293,14 +2649,7 @@ if not isDeveloper and not shared.SlinkyIndependent
 		while chunk and not (start.free or start.cancelled) and shared.PistonwarePayload == start do
 			task.wait()
 		end
-		local key = shared.PistonwareKey
 		start.early = chunk ~= nil and shared.PistonwarePayload == start and not start.cancelled
-			and type(key) == 'string' and key ~= ''
-		if start.early then
-			script_key = key
-			pcall(function() getgenv().script_key = key end)
-			pcall(function() _G.script_key = key end)
-		end
 		start.done = true
 		if not start.early then return end
 		local ran, err = xpcall(chunk, errorTrace)
@@ -3311,7 +2660,7 @@ if not isDeveloper and not shared.SlinkyIndependent
 end
 
 --[[ Queues the loader for the next server even when this boot never reached main.lua's finishLoading,
-where main.lua queues its own teleport script. It connects once the key has validated, so a teleport
+where main.lua queues its own teleport script. It connects when the boot reaches this stage, so a teleport
 always comes back through the loader.
 
 It never queues twice. Both handlers set shared.PistonwareTeleportQueued when they queue, and this
@@ -3331,10 +2680,10 @@ see it is the table its environment reads through filled. Not through getfenv() 
 environment, which switches off Luau's fast paths for every script in it; never getrenv(), a frozen
 table or a read-only one.
 
-The queued script carries the key, channel, profile and branch. It fetches loader.lua from the
+The queued script carries the channel, profile and branch. It fetches loader.lua from the
 channel's branch with 3 tries, then falls back to pistonware/loader.lua, and logs each step to
-pistonware_teleport.log with the key redacted. A token file lets only the newest queued copy run,
-because Delta runs every script ever queued again on each join. No line logged here holds the key.
+pistonware_teleport.log. A token file lets only the newest queued copy run,
+because Delta runs every script ever queued again on each join.
 The connection is made from its own thread, waiting up to 120 s for LocalPlayer, so nothing here can
 hold up or abort the boot. ]]
 do
@@ -3502,15 +2851,6 @@ do
 		pistonwareBuffer.error('teleport.lookup', tostring(resolveError))
 	end
 
-	local function scrub(text)
-		text = tostring(text)
-		local key = rawget(shared, 'PistonwareKey')
-		if type(key) == 'string' and key ~= '' then
-			text = text:gsub((key:gsub('%p', '%%%0')), '<redacted>')
-		end
-		return text
-	end
-
 	local fallbackOk, fallbackError = pcall(function()
 		if type(queueTeleport) ~= 'function' then
 			pistonwareBuffer.warn('teleport.unsupported', 'this executor has no queue_on_teleport; pistonware will not re-inject after a teleport')
@@ -3526,16 +2866,9 @@ do
 
 		local body = [==[
 shared.slinkyreload = true
--- Kept from the start: the loader can switch shared.PistonwareKey to another key before a line is written.
-local carriedKey = rawget(shared, 'PistonwareKey')
 local function crumb(text)
 	pcall(function()
 		text = tostring(text)
-		for _, key in {carriedKey, rawget(shared, 'PistonwareKey')} do
-			if type(key) == 'string' and key ~= '' then
-				text = text:gsub((key:gsub('%p', '%%%0')), '<redacted>')
-			end
-		end
 		local line = os.date('!%Y-%m-%dT%H:%M:%SZ')..' [loader fallback] '..text..'\n'
 		if type(appendfile) == 'function' and isfile('pistonware_teleport.log') then
 			appendfile('pistonware_teleport.log', line)
@@ -3545,7 +2878,6 @@ local function crumb(text)
 	end)
 end
 crumb('queued script started in place '..tostring(game.PlaceId))
-pcall(rawset, shared, 'PistonwareSessionRejected', nil)
 pcall(rawset, shared, 'PistonwareLoaderBoot', nil)
 local chunk, from
 for attempt = 1, 3 do
@@ -3634,11 +2966,6 @@ end
 								return string.format('%q', tostring(value))
 							end
 							local lines = {}
-							local key = rawget(shared, 'PistonwareKey')
-							if type(key) == 'string' and key ~= '' then
-								table.insert(lines, 'script_key = '..quote(key))
-								table.insert(lines, 'rawset(shared, "PistonwareKey", '..quote(key)..')')
-							end
 							table.insert(lines, 'shared.PistonwareChannel = '..quote(release.channel))
 							local profile = rawget(shared, 'SlinkyCustomProfile')
 							if type(profile) ~= 'string' or profile == '' then
@@ -3666,7 +2993,7 @@ end
 							pistonwareBuffer.print('teleport.queued', 'main.lua did not queue this teleport; queued loader.lua instead')
 						else
 							rawset(shared, 'PistonwareTeleportQueued', nil)
-							pistonwareBuffer.error('teleport.queue', scrub(queueError))
+							pistonwareBuffer.error('teleport.queue', tostring(queueError))
 						end
 					end)
 				end)
@@ -3678,18 +3005,17 @@ end
 				pistonwareBuffer.print('teleport.fallback', 'connected; the loader is queued if main.lua does not take a teleport')
 			end)
 			if not ok then
-				pistonwareBuffer.error('teleport.fallback', scrub(err))
+				pistonwareBuffer.error('teleport.fallback', tostring(err))
 			end
 		end)
 	end)
 	if not fallbackOk then
-		pcall(pistonwareBuffer.error, 'teleport.fallback', scrub(fallbackError))
+		pcall(pistonwareBuffer.error, 'teleport.fallback', tostring(fallbackError))
 	end
 end
 
 --[[ Decided before the folders are created, while 'did this run create the install' is still
-observable. The key gate above yields, but it runs before any folder exists and its own
-cancel path returns without reaching here, so freshInstall still cannot be read stale. ]]
+observable. ]]
 local foldersOk, foldersError = xpcall(function()
 	freshInstall = not isfolder('pistonware')
 	for _, folder in {'pistonware', 'pistonware/games', 'pistonware/profiles', 'pistonware/assets', 'pistonware/libraries'} do
@@ -3774,8 +3100,7 @@ inside the wait it used to follow, and on a warm cache it is finished before Rob
 
 Nothing in updateCachedFiles touches game state, which is what made the old ordering
 necessary in the first place -- it reads a GitHub tree and writes files into pistonware/.
-Both folders and authentication are already behind us, so the security ordering is intact:
-this still cannot start until a key has validated.
+Both folders and the initial boot setup are already behind us, so the ordering is intact.
 
 A reload skips the check only while the release marker still matches the resolved commit. The
 first teleport or reinject after a push runs it once, so the cache it leaves behind -- and the

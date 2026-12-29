@@ -33,18 +33,6 @@ local function bufferError(event, message, details)
 	return bufferCall('error', event, message, details)
 end
 
---[[ The loader is the only supported entry point: it runs the LuaArmor key gate and publishes
-script_key (which the protected bedwars.lua reads) before any of this downloads or executes.
-The GUI's reinject buttons go back through the loader, and a queued teleport does the same on
-the next server; the developer queued path restores loaderdev.lua first. All paths re-establish
-that state before main.lua is reached, so reaching here without it means the gate was skipped.
-Checked before the uninject below, so a failed check cannot tear down a working instance on its
-way out. ]]
-if not shared.PistonwareAuthenticated then
-	bufferWarn('runtime.unauthenticated', 'not authenticated -- run the pistonware loader and enter your key')
-	return
-end
-
 local release = type(shared.PistonwareRelease) == 'table' and shared.PistonwareRelease or {
 	channel = 'main',
 	branch = 'main',
@@ -442,8 +430,7 @@ end
 --[[ Marks the boot as failed, blocks saving and puts the reason on screen once, through slinky.notify
 or, when the menu is not up within 30 s, a Roblox notification. A stopped boot leaves the menu on
 defaults with nothing saying why, and Xeno has no getgenv to reach the error buffer from. The
-loader's next run repairs the install; when the key server refused the key, fetching the files again
-cannot help, so the boot-pending mark is cleared. A boot that a reinject has replaced does nothing.
+loader's next run repairs the install. A boot that a reinject has replaced does nothing.
 In a match every stage but these two leaves the BedWars modules out, and the boot is withdrawn, also
 when an earlier stage had failed it already. ]]
 local KEEPS_MENU = {['profile.apply'] = true, ['universal.load'] = true}
@@ -451,8 +438,7 @@ local function failBoot(stageName, err)
 	if not isCurrentBoot() then return false end
 	local withdrawn = needsPayload and not KEEPS_MENU[tostring(stageName)]
 	if withdrawn then
-		withdraw(stageName == 'bedwars.session' and "Your key wasn't accepted, so Pistonware didn't load."
-			or ("The BedWars modules couldn't be loaded (%s), so Pistonware didn't start. Run it again."):format(tostring(stageName)))
+		withdraw(("The BedWars modules couldn't be loaded (%s), so Pistonware didn't start. Run it again."):format(tostring(stageName)))
 	end
 	if not shared.PistonwareBootFailed then
 		shared.PistonwareBootFailed = true
@@ -461,15 +447,10 @@ local function failBoot(stageName, err)
 			error = tostring(err or 'unknown failure')
 		}
 		local stageText = tostring(stageName or 'unknown')
-		local message = stageText == 'bedwars.session'
-			and "Your key session wasn't accepted, so the BedWars modules stayed off."
-			or stageText == 'profile.apply' and (profileSetAside
+		local message = stageText == 'profile.apply' and (profileSetAside
 				and "Your settings couldn't be read, so they were set aside. Run Pistonware again to load fresh ones."
 				or "Your settings couldn't be loaded. Run Pistonware again: the next run repairs its files.")
 			or ("Pistonware couldn't finish loading (%s). Run it again: the next run repairs its files."):format(stageText)
-		if stageText == 'bedwars.session' then
-			clearBootPending()
-		end
 		shared.PistonwareBootMessage = message
 		if not withdrawn then
 			task.spawn(function()
@@ -508,9 +489,8 @@ modules on defaults, and a second pass would overwrite what was changed by hand 
 has the same rule: a save before the payload finishes writes a profile missing every module still to
 come. slinky.Loaded stays false for the whole of slinky:load and gates every save; there is no
 autosave timer, since saves walk slinky.ModuleOrder, an array a registration cannot invalidate. When
-the key server refuses the key no game modules register, so nothing is loaded or saved. A settings
-file that does not decode is moved to <name>.broken.txt and the config sync is offered again on the
-next run.
+the payload does not finish, no game modules are loaded or saved. A settings file that does not decode
+is moved to <name>.broken.txt and the config sync is offered again on the next run.
 
 The game script's end shows in only two ways: an ordinary game script returns, and bedwars.lua,
 which never returns, sets shared.PistonwareBedwarsLoaded as its last statement. A module count going
@@ -524,9 +504,8 @@ match only once the BedWars modules are in. One queued boot per arrival: Delta k
 runs them all on each join, so each queue writes a fresh token to teleport_token_<UserId>.txt and
 puts it on the script's first line; a copy whose token is not the file's stops, and Uninject empties
 the file. A Failed teleport state is ignored rather than spending the one-shot guard. The queued
-script carries the release, the key (checked again by the loader; never the authenticated flag), the
-developer and trace flags, the yield budget and the profile name; the key, the release fields and
-the profile name go through %q so a quote or backslash still compiles. The developer path runs
+script carries the release, the developer and trace flags, the yield budget and the profile name; the
+release fields and the profile name go through %q so a quote or backslash still compiles. The developer path runs
 loaderdev.lua first; the public one fetches loader.lua with 3 tries and falls back to the copy on
 disk.
 
@@ -553,11 +532,6 @@ local function finishLoading()
 
 	local function applyProfile(moduleSetComplete)
 		if not isCurrentBoot() then return end
-		if shared.PistonwareSessionRejected then
-			failBoot('bedwars.session', 'session was not authorised')
-			bufferWarn('profile.session', 'session was not authorised -- leaving profiles untouched')
-			return
-		end
 		if shared.PistonwareBootFailed then return end
 		if not moduleSetComplete then
 			failBoot('modules.timeout', 'the game payload did not signal completion within 120 seconds')
@@ -632,7 +606,7 @@ local function finishLoading()
 		local count = slinky.moduleCount or 0
 		local how = shared.PistonwareBedwarsLoaded and 'payload signalled'
 			or gameScriptFinished and 'game script returned'
-			or 'TIMED OUT after 120s -- re-upload bedwars.lua to LuaArmor so it can signal when it is done'
+			or 'TIMED OUT after 120s -- re-upload bedwars.lua so it can signal when it is done'
 		debugWarn(('[pistonware] %d modules in %.1fs (%s) -- applying profile'):format(count, os.clock() - started, how))
 		return complete
 	end
@@ -711,10 +685,8 @@ local function finishLoading()
 									warn('[pistonware] '..tostring(message))
 								end
 							end
-						-- A developer teleport must restore the developer loader first. loaderdev.lua
-						-- installs the local LuaArmor test seam; jumping straight into main.lua loses
-						-- that seam in the new Roblox execution context and the local payload reports
-						-- an authorization failure even though the original boot was valid.
+						-- A developer teleport must restore the developer loader first so the local
+						-- payload receives the same development setup in the new execution context.
 						if rawget(shared, 'PistonwareDeveloper') == true then
 							-- Each step leaves a line in pistonware_teleport.log: nothing else is
 							-- up yet on the new server to report where a queued boot stopped.
@@ -729,7 +701,6 @@ local function finishLoading()
 								end)
 							end
 							crumb('queued script started in place '..tostring(game.PlaceId))
-							pcall(rawset, shared, 'PistonwareSessionRejected', nil)
 							pcall(rawset, shared, 'PistonwareLoaderBoot', nil)
 							local developerSource
 							pcall(function()
@@ -809,7 +780,7 @@ local function finishLoading()
 								releaseHeldMatch()
 								return
 							end
-							-- The loader returns once main.lua has run, or once the key gate or a failure ended the boot.
+							-- The loader returns once main.lua has run, or once a failure ended the boot.
 							local ran, result = pcall(chunk)
 							releaseHeldMatch()
 							if not ran then error(result, 0) end
@@ -827,11 +798,6 @@ local function finishLoading()
 					..', sourceRef='..string.format('%q', sourceRef)
 					..', version='..string.format('%q', version)
 					..', cacheReady=true, resolved=true}\n'..teleportScript
-			end
-			local teleportKey = rawget(shared, 'PistonwareKey')
-			if type(teleportKey) == 'string' and teleportKey ~= '' then
-				local quoted = string.format('%q', teleportKey)
-				teleportScript = 'script_key = '..quoted..'\nrawset(shared, "PistonwareKey", '..quoted..')\n'..teleportScript
 			end
 			if rawget(shared, 'PistonwareDeveloper') == true then
 				teleportScript = 'rawset(shared, "PistonwareDeveloper", true)\n'..teleportScript
@@ -1827,7 +1793,7 @@ end
 	end
 end
 
---[[ The BedWars payload the loader has asked for right after the key check and may already be running
+--[[ The BedWars payload the loader has asked for during the initial boot and may already be running
 (loader.lua). The match file takes it over from shared.PistonwarePayload: it sets ready once
 shared.bedwars is there, and loads the payload itself when there is no start, when the early one
 broke or when it never reports in (arrived). One that breaks after that fails the boot here. ]]
@@ -1928,10 +1894,8 @@ error cannot skip the game script.
 
 The game script is started with task.spawn and never waited on: a game file that registers without
 yielding has finished before the next line, and bedwars.lua takes about 30 s, which must not hold up
-the GUI, the universal modules or the profile. Before it runs, shared.PistonwareBedwarsLoaded and
-shared.PistonwareSessionRejected are cleared, since shared survives a reinject, and the key is
-written again to script_key as a global, in getgenv() and in _G: a load finding it empty kicks the
-player, and on several mobile executors those are three different tables.
+the GUI, the universal modules or the profile. Before it runs, shared.PistonwareBedwarsLoaded is
+cleared, since shared survives a reinject.
 
 The place file comes from the cache when hasContent accepts it, else from GitHub with 4 tries;
 developer mode replaces nothing and fails the boot on a copy that does not compile. A 404 (some
@@ -1975,15 +1939,6 @@ if not shared.SlinkyIndependent then
 		gameScriptFinished = false
 		shared.PistonwareBedwarsLoaded = nil
 		payloadTableBefore = shared.bedwars
-		shared.PistonwareSessionRejected = nil
-
-		-- An early payload has read the key already and taken it out again.
-		if type(shared.PistonwareKey) == 'string' and shared.PistonwareKey ~= '' and not (payloadStart and payloadStart.early) then
-			local key = shared.PistonwareKey
-			script_key = key
-			pcall(function() getgenv().script_key = key end)
-			pcall(function() _G.script_key = key end)
-		end
 
 		local started = os.clock()
 		task.spawn(function()
