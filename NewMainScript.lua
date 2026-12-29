@@ -4,7 +4,7 @@ pcall(function()
 	pistonwareBuffer = type(env.pistonware) == 'table' and env.pistonware.buffer or nil
 end)
 
-if not shared.PistonwareAuthenticated then
+do
 	if type(pistonwareBuffer) == 'table' and type(pistonwareBuffer.warn) == 'function' then
 		pistonwareBuffer.warn('legacy.entrypoint', 'NewMainScript.lua no longer injects on its own -- run loader.lua instead')
 	elseif shared.PistonwareDeveloper == true then
